@@ -173,7 +173,7 @@ BOXCRAFT_TEST_ISO=/path/to/installer.iso cargo test --locked -p boxcraft-host em
 ## Guest app windows
 
 Choose **View → Guest app windows** on the graphical console of a running VM.
-This opens a separate application session. Windows already open on the guest desktop stay there.
+Linux and Windows use separate application sessions. A Mac guest uses its existing desktop.
 BoxCraft suggests the first saved TCP forward for the service, if present. Verify that the
 address and port actually lead to this guest. BoxCraft never creates a forward or enables networking here.
 
@@ -189,12 +189,53 @@ address and port actually lead to this guest. BoxCraft never creates a forward o
    Use one executable name without arguments. To reconnect, clear the application field and
    select **Attach to session**. This assumes a single available Xpra session for that user.
 
-### Published Windows applications on Linux hosts
+### Published Windows applications on Mac and Linux hosts
 
 Choose **Use Windows guest**. Install [FreeRDP 3](https://manpages.debian.org/unstable/freerdp3-x11/xfreerdp3.1.en.html)
-with the `xfreerdp3` client on an X11 or XWayland host. The server must publish the application
+with the `xfreerdp3` client on Linux. On a Mac, install [XQuartz](https://www.xquartz.org/) and
+[FreeRDP](https://formulae.brew.sh/formula/freerdp) with X11 support. Log out and back in if required by
+XQuartz, start it and verify that the X11 display works. BoxCraft checks for `xfreerdp` and `xfreerdp3`
+in the Homebrew bin directories under `/opt/homebrew` and `/usr/local`.
+The Windows server must publish the application
 through RemoteApp and support sign-in without terminal prompts. Configure credentials and certificate
 trust in the client first. Use the published alias without the leading `||`. Ordinary desktop sharing alone is insufficient.
+
+### A macOS guest on a Mac
+
+This experimental view follows one frontmost application window on the guest's main display.
+BoxCraft draws its part of the existing console in a movable host window. Overlays can still
+appear. Resizing the host window scales the view. Use the guest window's edges to resize the app
+itself. Switch to the full console for the menu bar, other windows, or a hidden app.
+
+1. In the **guest**, sign in to a graphical session. Use the same user for SSH. Install the
+   Xcode command line tools and copy [boxcraft-window.swift](../guest/macos/boxcraft-window.swift)
+   into the guest. Build and install it there from the directory containing the file.
+
+   ```sh
+   xcrun swiftc -swift-version 5 -O boxcraft-window.swift -o boxcraft-window
+   sudo install -d /usr/local/bin
+   sudo install -m 755 boxcraft-window /usr/local/bin/boxcraft-window
+   ```
+
+2. Enable Remote Login for that guest user only if you intend to use SSH. Verify the host key
+   independently and configure key sign-in from the Mac host. Test the helper with
+   `ssh -T user@guest /usr/local/bin/boxcraft-window com.apple.TextEdit`. Open a document
+   in TextEdit if needed. Expect lines starting with `BC1` followed by six numbers. Stop the
+   test with Ctrl+C. A locked session or a different foreground app can produce `BC1 hidden`.
+3. Return to the guest's main display in BoxCraft. Turn off **Hold pointer in guest** and choose
+   **View → Guest app windows → Use macOS guest**. Enter the SSH destination for **this same VM**,
+   user and bundle ID, for example `com.apple.TextEdit`. The SSH destination cannot be checked
+   against the VM automatically. Input always goes to the current console.
+4. Choose **Open application**. Click the app view or press Ctrl+G to send input. The title
+   shows the release shortcut. Verify that typing reaches the document, moving or resizing the
+   guest app updates the view, and switching to another guest app hides it. **Back to console**
+   hides this view while the helper runs. **App windows** shows it again. Closing the separate
+   window disconnects SSH and leaves the application running.
+
+The helper launches or activates the bundle with NSWorkspace and reports display size, origin and
+window size in points via SSH. It sends no screenshots or titles. BoxCraft stops using a rectangle
+after one second without an update. Treat this as a display convenience, never a privacy boundary.
+The Mac paths require testing on the target hardware.
 
 ### Returning to the VM
 

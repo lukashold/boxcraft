@@ -662,7 +662,11 @@ impl Running {
         if self.apps.running() && self.status == "Running" {
             self.note_user_activity();
         }
+        let tracking = self.apps.tracking();
         self.apps.poll(ctx);
+        if tracking && !self.apps.tracking() {
+            self.release();
+        }
         if self.session.console().is_none() {
             return;
         }
@@ -1169,7 +1173,8 @@ impl Running {
         if (!self.captured && (!self.pressed.is_empty() || self.pointer.2 != 0))
             || (self.captured
                 && (self.status != "Running"
-                    || ctx.input(|i| !i.focused || release_held(self.rules.release_shortcut, i.modifiers))))
+                    || (!self.apps.tracking()
+                        && ctx.input(|i| !i.focused || release_held(self.rules.release_shortcut, i.modifiers)))))
         {
             self.release();
         }
@@ -1643,9 +1648,15 @@ impl Running {
                     self.note_user_activity();
                 }
                 egui::CentralPanel::default().show(ui, |ui| self.apps.show(ui, &self.name, rules));
+                if self.apps.tracking() {
+                    self.mac_app_window(ui.ctx());
+                } else if self.captured {
+                    self.release();
+                }
                 return;
             }
             self.apps.shown = false;
+            self.release();
         }
         let mut block_input = self.menu_open;
         let mut command = None;
@@ -2084,19 +2095,92 @@ impl Running {
         }
         ctx.request_repaint_after(Duration::from_millis(100));
     }
+    // The guest supplies geometry only. Reuse the live display texture and its input channel.
+    fn mac_app_window(&mut self, ctx: &Context) {
+        let Some((texture, bounds)) = self.texture.as_ref().zip(self.apps.bounds()) else {
+            self.release();
+            return;
+        };
+        let (id, pixels) = (texture.id(), texture.size_vec2());
+        if self.relative() {
+            self.release();
+            self.info = "Turn off Hold pointer in guest to use a Mac app window.".into();
+            self.apps.shown = false;
+            return;
+        }
+        let viewport = egui::ViewportId::from_hash_of(("guest-app", self.id));
+        let hint = if self.captured {
+            format!("{} to release", self.rules.release_shortcut.label())
+        } else {
+            "Ctrl+G to send input".into()
+        };
+        let builder = egui::ViewportBuilder::default().with_title(format!("{} · Guest app · {hint}", self.name));
+        let shown = ctx.try_show_viewport_immediate(viewport, builder, |ui, _| {
+            if ui.input(|i| i.viewport().close_requested()) {
+                return false;
+            }
+            egui::CentralPanel::default().show(ui, |ui| {
+                let area = ui.available_rect_before_wrap();
+                let Some((visible, display)) = mac_window_rects(bounds, area, pixels) else {
+                    self.release();
+                    caption(ui, "Waiting for a matching guest display size.");
+                    return;
+                };
+                // design: allow(the untinted VM framebuffer)
+                ui.painter().with_clip_rect(visible).image(
+                    id,
+                    display,
+                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                    Color32::WHITE,
+                );
+                if ui.input(|i| !i.focused || release_held(self.rules.release_shortcut, i.modifiers)) {
+                    self.release();
+                    return;
+                }
+                // The child viewport has its own event list, independent of the Craft root's pass.
+                let events = ui.input(|i| i.events.clone());
+                if !self.captured && ui.input(|i| i.modifiers.ctrl && i.key_pressed(Key::G)) {
+                    self.captured = true;
+                    self.wait_for_ctrl_release = true;
+                }
+                self.route_input(ui, visible, display, pixels, events.into_iter());
+            });
+            true
+        });
+        if shown != Some(true) {
+            self.release();
+            self.apps.disconnect();
+            if shown.is_none() {
+                self.apps.shown = false;
+                self.info = "Could not open the guest app window.".into();
+            }
+        }
+    }
+
     fn input(&mut self, ui: &mut Ui, area: egui::Rect, rect: egui::Rect, size: egui::Vec2) {
         let visible = rect.intersect(area);
-        let mods = ui.input(|i| i.modifiers);
         // Craft's keyboard router owns Tab, Escape and menu keys. Its pass record preserves
         // their original order alongside pointer presses, even after host widgets have read them.
         let events = craft_ui::runtime::keys::pass_events(ui.ctx());
+        self.route_input(ui, visible, rect, size, events.into_iter().map(|(_, event)| event));
+    }
+
+    fn route_input(
+        &mut self,
+        ui: &mut Ui,
+        visible: egui::Rect,
+        rect: egui::Rect,
+        size: egui::Vec2,
+        events: impl Iterator<Item = Input>,
+    ) {
+        let mods = ui.input(|i| i.modifiers);
         if self.wait_for_ctrl_release {
             self.wait_for_ctrl_release = mods.ctrl;
             if self.wait_for_ctrl_release {
                 return;
             }
         }
-        for (_, event) in events {
+        for event in events {
             if let Input::PointerButton { pos, pressed: true, .. } = event {
                 // A held pointer has no place on the host: only a free one can click outside the display.
                 if !visible.contains(pos) && self.moved_from.is_none() {
@@ -3168,6 +3252,37 @@ fn a_cancelled_guest_copy_keeps_its_devices_prompt_through_pause_and_resume() {
     sync.guest_copy_wrote("newer", false);
     assert_eq!(sync.fallback_prompt(), None);
     assert_eq!(sync.host_offer("newer", false), None);
+}
+
+// Reconstruct the full framebuffer rectangle so painting and pointer input share one transform.
+fn mac_window_rects(
+    bounds: boxcraft_engine::app_windows::Bounds,
+    area: egui::Rect,
+    pixels: egui::Vec2,
+) -> Option<(egui::Rect, egui::Rect)> {
+    let vector = |[x, y]: [u32; 2]| egui::vec2(x as f32, y as f32);
+    let screen = vector(bounds.screen);
+    let size = vector(bounds.size);
+    let density = pixels / screen;
+    // Do not target the wrong framebuffer while the guest changes display modes.
+    if !area.is_positive() || (density.x - density.y).abs() * screen.min_elem() > 2.0 {
+        return None;
+    }
+    let scale = (area.size() / size).min_elem();
+    let visible = egui::Rect::from_center_size(area.center(), size * scale);
+    let display = egui::Rect::from_min_size(visible.min - vector(bounds.origin) * scale, screen * scale);
+    Some((visible, display))
+}
+
+#[test]
+fn mac_window_input_accounts_for_letterboxing_and_retina_scale() {
+    let bounds = boxcraft_engine::app_windows::Bounds { screen: [1000, 800], origin: [100, 200], size: [400, 200] };
+    let area = egui::Rect::from_min_size(egui::pos2(10., 20.), egui::vec2(600., 600.));
+    let pixels = egui::vec2(2000., 1600.);
+    let (visible, display) = mac_window_rects(bounds, area, pixels).unwrap();
+    assert!(visible.top() > area.top() && visible.bottom() < area.bottom());
+    assert_eq!(guest_position(visible.center(), display, pixels), (600, 600));
+    assert!(mac_window_rects(bounds, area, egui::vec2(800., 800.)).is_none());
 }
 
 // Use the image rectangle, excluding letterboxing. Clamp drags that end outside the guest.

@@ -1,6 +1,6 @@
 //! Session-local controls for native guest application windows.
 use super::*;
-use boxcraft_engine::app_windows::{Client, Service};
+use boxcraft_engine::app_windows::{Bounds, Client, Service};
 use boxcraft_engine::{Forward, Transport};
 
 #[derive(Default)]
@@ -22,6 +22,27 @@ impl Windows {
         self.client.is_some()
     }
 
+    pub fn tracking(&self) -> bool {
+        self.shown && self.running() && self.service == Service::MacWindow
+    }
+
+    pub fn bounds(&self) -> Option<Bounds> {
+        self.client.as_ref()?.bounds()
+    }
+
+    pub fn disconnect(&mut self) {
+        if let Some(client) = &mut self.client {
+            match client.disconnect() {
+                Ok(()) => {
+                    self.client = None;
+                    self.error = None;
+                    self.ended = true;
+                }
+                Err(e) => self.error = Some(e.to_string()),
+            }
+        }
+    }
+
     fn destination(&mut self, rules: &[Forward]) {
         let port = self.service.port();
         let forwarded = rules.iter().find(|f| f.protocol == Transport::Tcp && f.guest_port == port);
@@ -32,7 +53,11 @@ impl Windows {
     pub fn poll(&mut self, ctx: &Context) {
         let Some(client) = &mut self.client else { return };
         match client.poll() {
-            Ok(None) => ctx.request_repaint_after(Duration::from_secs(1)),
+            Ok(None) => ctx.request_repaint_after(if self.service == Service::MacWindow {
+                Duration::from_millis(80)
+            } else {
+                Duration::from_secs(1)
+            }),
             Ok(Some(status)) => {
                 self.client = None;
                 self.ended = status.success();
@@ -75,26 +100,30 @@ impl Windows {
     fn controls(&mut self, ui: &mut Ui) {
         section(ui, "Local client running");
         Text::new(format!("{}@{}  ·  {}", self.user, self.host, self.port)).show(ui);
-        caption(
-            ui,
-            "Wait for the guest windows to appear. You can minimize BoxCraft or return to the console and keep working.",
-        );
+        if self.tracking() {
+            if self.bounds().is_none() {
+                caption(
+                    ui,
+                    "Waiting for the Mac app. Check the guest helper and bring the app to the front in the console.",
+                );
+            }
+            caption(
+                ui,
+                "Back to console hides the app view. Choose App windows to show it again. Closing the separate window disconnects the helper.",
+            );
+        } else {
+            caption(
+                ui,
+                "Wait for the guest windows to appear. You can minimize BoxCraft or return to the console and keep working.",
+            );
+        }
         caption(ui, "Save your work before disconnecting. Guest applications may keep running.");
         ui.horizontal_wrapped(|ui| {
-            if action(ui, "Minimize BoxCraft", "monitor", Variant::PRIMARY) {
+            if !self.tracking() && action(ui, "Minimize BoxCraft", "monitor", Variant::PRIMARY) {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Minimized(true));
             }
-            if action(ui, "Disconnect", "x_circle", Variant::SECONDARY)
-                && let Some(client) = &mut self.client
-            {
-                match client.disconnect() {
-                    Ok(()) => {
-                        self.client = None;
-                        self.error = None;
-                        self.ended = true;
-                    }
-                    Err(e) => self.error = Some(e.to_string()),
-                }
+            if action(ui, "Disconnect", "x_circle", Variant::SECONDARY) {
+                self.disconnect();
             }
         });
     }
@@ -106,23 +135,30 @@ impl Windows {
         if self.ended {
             caption(ui, "App client closed.");
         }
-        if cfg!(target_os = "linux") {
-            let switch = match self.service {
-                Service::Xpra => "Use Windows guest",
-                Service::RemoteApp => "Use Linux guest",
-            };
-            if action(ui, switch, "monitor", Variant::SECONDARY) {
-                self.service = match self.service {
-                    Service::Xpra => Service::RemoteApp,
-                    Service::RemoteApp => Service::Xpra,
-                };
-                self.destination(rules);
-                self.app.clear();
-                self.error = None;
-                self.ended = false;
+        ui.horizontal_wrapped(|ui| {
+            for (service, label, supported) in [
+                (Service::Xpra, "Use Linux guest", cfg!(any(target_os = "linux", target_os = "macos"))),
+                (Service::RemoteApp, "Use Windows guest", cfg!(any(target_os = "linux", target_os = "macos"))),
+                (Service::MacWindow, "Use macOS guest", cfg!(target_os = "macos")),
+            ] {
+                if supported && self.service != service && action(ui, label, "monitor", Variant::SECONDARY) {
+                    self.service = service;
+                    self.destination(rules);
+                    self.app.clear();
+                    self.error = None;
+                    self.ended = false;
+                }
             }
-        }
+        });
         let label = match self.service {
+            Service::MacWindow => {
+                section(ui, "macOS guest");
+                caption(
+                    ui,
+                    "Install boxcraft-window in the guest and verify SSH key sign-in. Use the same guest as this console. The front window is shown from the main display, including anything covering it.",
+                );
+                "App bundle ID (for example com.apple.TextEdit)"
+            }
             Service::Xpra => {
                 section(ui, "Linux guest");
                 caption(
@@ -133,10 +169,17 @@ impl Windows {
             }
             Service::RemoteApp => {
                 section(ui, "Windows guest");
-                caption(
-                    ui,
-                    "Requires xfreerdp3 and an app published by the guest. Use its alias without the leading bars.",
-                );
+                if cfg!(target_os = "macos") {
+                    caption(
+                        ui,
+                        "Start XQuartz and install Homebrew FreeRDP 3. Enter the published app alias without the leading bars.",
+                    );
+                } else {
+                    caption(
+                        ui,
+                        "Requires xfreerdp3 and an app published by the guest. Use its alias without the leading bars.",
+                    );
+                }
                 "Published application alias"
             }
         };
