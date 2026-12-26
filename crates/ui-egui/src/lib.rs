@@ -15,6 +15,7 @@ mod guest_icons;
 mod guest_tools;
 mod guests;
 mod install;
+mod language;
 mod macos;
 mod manager;
 mod media_library;
@@ -316,6 +317,7 @@ impl Desktop {
         note: Option<String>,
         nightly: Option<NightlyConfig>,
     ) -> Self {
+        language::set(preferences.get().ui.language);
         fonts::install(ctx);
         let selection = manager.machines().first().map(|m| m.id);
         // shortcut: BoxCraft ships one dark theme, so egui's own panels stay dark on a light
@@ -518,22 +520,28 @@ impl Desktop {
 
     fn library(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            Text::new("Machines").role(TypeRole::Title).show(ui);
+            Text::new(crate::language::tr("Machines")).role(TypeRole::Title).show(ui);
             Badge::count(self.manager.machines().len() as u32).show(ui);
-            let button =
-                Button::new("Sort").icon(IconId::new("sort")).popup(PopupKind::Menu).variant(Variant::GHOST).show(ui);
-            Menu::new("Sort machines").opened_by(&button.response, Trigger::Click).show(ui, |ui, _| {
-                for &order in Sort::ALL {
-                    if MenuItem::new(order.label()).radio_mark(self.sort == order).show(ui).ran {
-                        self.sort = order;
+            let button = Button::new(crate::language::tr("Sort"))
+                .icon(IconId::new("sort"))
+                .popup(PopupKind::Menu)
+                .variant(Variant::GHOST)
+                .show(ui);
+            Menu::new(crate::language::tr("Sort machines")).opened_by(&button.response, Trigger::Click).show(
+                ui,
+                |ui, _| {
+                    for &order in Sort::ALL {
+                        if MenuItem::new(language::tr(order.label())).radio_mark(self.sort == order).show(ui).ran {
+                            self.sort = order;
+                        }
                     }
-                }
-            });
+                },
+            );
         });
         ui.add_space(10.);
         ui.allocate_ui(egui::vec2(ui.available_width(), 32.), |ui| {
             TextField::search("Search machines", Bind::bound(&mut self.filter))
-                .placeholder("Search machines")
+                .placeholder(crate::language::tr("Search machines"))
                 .sizing(Sizing::Fill)
                 .show(ui);
         });
@@ -671,7 +679,7 @@ impl Desktop {
                 ("x_circle", Tone::Bad, "Virtualization unavailable")
             };
             Icon::new(IconId::new(icon).into()).tone(tone).show(ui);
-            Text::new(label).show(ui);
+            Text::new(language::tr(label)).show(ui);
         });
         if let Some(detail) = &detail {
             caption(ui, detail);
@@ -750,7 +758,7 @@ impl Desktop {
     }
 
     fn remote_button(&mut self, ui: &mut Ui) {
-        if Button::new("Remote host…")
+        if Button::new(crate::language::tr("Remote host…"))
             .variant(Variant::SECONDARY)
             .enabled(!self.busy() && !self.confirm_remove && !self.dialogs.is_open() && self.dialogs.queued() == 0)
             .show(ui)
@@ -767,11 +775,13 @@ impl Desktop {
     }
 
     fn choose_iso(&mut self, machine: Option<MachineId>) {
-        let dialog = FileDialog::open().title("Choose a trusted installer image").filter("ISO image", &["iso"]);
+        let dialog = FileDialog::open()
+            .title(crate::language::tr("Choose a trusted installer image"))
+            .filter(crate::language::tr("ISO image"), &["iso"]);
         // A new machine on a Mac with Apple silicon may also start from a macOS restore image.
         let dialog = if APPLE_MANAGED_HOST && machine.is_none() && self.editor.as_ref().is_some_and(|e| e.id.is_none())
         {
-            dialog.filter("macOS restore image", &["ipsw"])
+            dialog.filter(crate::language::tr("macOS restore image"), &["ipsw"])
         } else {
             dialog
         };
@@ -781,9 +791,9 @@ impl Desktop {
     fn choose_floppy(&mut self, machine: Option<MachineId>) {
         self.dialogs.ask(
             FileDialog::open()
-                .title("Choose a trusted floppy image")
-                .filter("Floppy image", &["img", "ima", "flp", "vfd", "dsk"])
-                .filter("All files", &["*"]),
+                .title(crate::language::tr("Choose a trusted floppy image"))
+                .filter(crate::language::tr("Floppy image"), &["img", "ima", "flp", "vfd", "dsk"])
+                .filter(crate::language::tr("All files"), &["*"]),
             Pick::Floppy(machine),
         );
     }
@@ -955,10 +965,13 @@ impl Desktop {
         match &self.host.qemu {
             Some(qemu) => {
                 Text::new(format!("In use: {}", qemu.summary())).show(ui);
-                SelectableText::new("QEMU path", &qemu.path.display().to_string()).mono().multiline().show(ui);
+                SelectableText::new(crate::language::tr("QEMU path"), &qemu.path.display().to_string())
+                    .mono()
+                    .multiline()
+                    .show(ui);
             }
             None => {
-                Text::new("In use: no QEMU was found.").show(ui);
+                Text::new(crate::language::tr("In use: no QEMU was found.")).show(ui);
             }
         }
         let Some(bundle) = &notices.bundle else { return };
@@ -970,7 +983,7 @@ impl Desktop {
             }
         }
         section(ui, "Source code");
-        SelectableText::new("Source code offer", &bundle.source_offer).mono().multiline().show(ui);
+        SelectableText::new(crate::language::tr("Source code offer"), &bundle.source_offer).mono().multiline().show(ui);
         section(ui, "Licence texts");
         ui.horizontal_wrapped(|ui| {
             for name in &bundle.licenses {
@@ -1008,7 +1021,7 @@ impl Desktop {
         });
         Divider::horizontal().show(ui);
         if bundle.is_some() {
-            SelectableText::new("Support bundle contents", text).mono().multiline().show(ui);
+            SelectableText::new(crate::language::tr("Support bundle contents"), text).mono().multiline().show(ui);
         } else {
             problem(ui, text);
         }
@@ -1018,9 +1031,9 @@ impl Desktop {
         } else if save {
             self.dialogs.ask(
                 FileDialog::save()
-                    .title("Save support bundle")
+                    .title(crate::language::tr("Save support bundle"))
                     .file_name("BoxCraft support bundle.zip")
-                    .filter("ZIP archive", &["zip"]),
+                    .filter(crate::language::tr("ZIP archive"), &["zip"]),
                 Pick::SupportBundle,
             );
         } else if whole {
@@ -1256,10 +1269,12 @@ impl ShellApp for Desktop {
             self.session.as_mut().and_then(|active| Some((active.id, active.fetch_request.take()?)))
         {
             let dialog = match req.kind {
-                console::TransferKind::File => {
-                    FileDialog::save().title("Save file from guest").file_name(req.suggested_name.clone())
+                console::TransferKind::File => FileDialog::save()
+                    .title(crate::language::tr("Save file from guest"))
+                    .file_name(req.suggested_name.clone()),
+                console::TransferKind::Directory => {
+                    FileDialog::folder().title(crate::language::tr("Choose parent folder for guest folder"))
                 }
-                console::TransferKind::Directory => FileDialog::folder().title("Choose parent folder for guest folder"),
             };
             self.dialogs.ask(
                 dialog,
@@ -1547,28 +1562,28 @@ fn gaps(ui: &Ui) -> craft_theme::Gaps {
 }
 
 fn caption(ui: &mut Ui, value: &str) {
-    Text::new(value.to_owned()).shade(Shade::Muted).show(ui);
+    Text::new(language::tr(value).to_owned()).shade(Shade::Muted).show(ui);
 }
 
 /// Something that went wrong, said on the page: the theme's failure mark beside the words, read out as an alert.
 fn problem(ui: &mut Ui, message: &str) {
-    Notice::new(Tone::Bad, message.to_owned()).announce(Politeness::Assertive).show(ui);
+    Notice::new(Tone::Bad, language::tr(message).to_owned()).announce(Politeness::Assertive).show(ui);
 }
 
 fn section(ui: &mut Ui, value: &'static str) {
-    Text::new(value).role(TypeRole::SectionCaption).show(ui);
+    Text::new(language::tr(value)).role(TypeRole::SectionCaption).show(ui);
     ui.add_space(6.);
 }
 
 fn heading(ui: &mut Ui, value: &str) {
-    Text::new(value.to_owned()).role(TypeRole::PageTitle).show(ui);
+    Text::new(language::tr(value).to_owned()).role(TypeRole::PageTitle).show(ui);
     ui.add_space(4.);
 }
 
 /// A page's Cancel button. Escape presses it too, unless a field, a list or a menu on the page took that Escape.
 fn cancel(ui: &mut Ui) -> bool {
     craft_ui::layout_components::Stack::new()
-        .show(ui, |ui, body| Button::new("Cancel").show(ui).clicked() | body.take_cancel())
+        .show(ui, |ui, body| Button::new(crate::language::tr("Cancel")).show(ui).clicked() | body.take_cancel())
         .inner
         .unwrap_or_default()
 }
@@ -1626,5 +1641,5 @@ fn disposable_end_message_distinguishes_confirmed_cleanup_from_leftovers() {
 }
 
 fn action(ui: &mut Ui, text: &'static str, icon: &'static str, variant: Variant) -> bool {
-    Button::new(text).icon(IconId::new(icon)).variant(variant).show(ui).clicked()
+    Button::new(language::tr(text)).icon(IconId::new(icon)).variant(variant).show(ui).clicked()
 }
