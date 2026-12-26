@@ -6,6 +6,7 @@ pub const BUILD_VERSION: &str = env!("BOXCRAFT_ENGINE_BUILD_VERSION");
 /// The version reported by --version, with the local build label where present.
 pub const DISPLAY_VERSION: &str = env!("BOXCRAFT_ENGINE_DISPLAY_VERSION");
 
+pub mod app_windows;
 mod existing;
 mod export;
 mod guest_tools;

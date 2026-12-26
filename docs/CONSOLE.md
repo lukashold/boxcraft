@@ -169,3 +169,37 @@ On 2026-12-19 we drove a 1000 × 700 Linux desktop on an isolated X display with
 ```sh
 BOXCRAFT_TEST_ISO=/path/to/installer.iso cargo test --locked -p boxcraft-host embedded_console_roundtrip -- --ignored
 ```
+
+## Guest app windows
+
+Choose **View → Guest app windows** on the graphical console of a running VM.
+This opens a separate application session. Windows already open on the guest desktop stay there.
+BoxCraft suggests the first saved TCP forward for the service, if present. Verify that the
+address and port actually lead to this guest. BoxCraft never creates a forward or enables networking here.
+
+### Linux applications
+
+1. Install a recent [Xpra](https://xpra.org/manual) with seamless session support on both sides.
+   The host needs OpenSSH and the Xpra client on PATH (on macOS use the Xpra application in Applications).
+   The Linux guest needs an SSH server, the Xpra server and the application.
+2. From the host, verify the guest SSH key independently, then check key-based login.
+   For an existing TCP forward from 2222 to guest port 22, try
+   `ssh -p 2222 guest@127.0.0.1`. BoxCraft requests noninteractive SSH with strict host key checks.
+3. Enter the same address, port and user. Try `xterm` if installed, then **Open application**.
+   Use one executable name without arguments. To reconnect, clear the application field and
+   select **Attach to session**. This assumes a single available Xpra session for that user.
+
+### Published Windows applications on Linux hosts
+
+Choose **Use Windows guest**. Install [FreeRDP 3](https://manpages.debian.org/unstable/freerdp3-x11/xfreerdp3.1.en.html)
+with the `xfreerdp3` client on an X11 or XWayland host. The server must publish the application
+through RemoteApp and support sign-in without terminal prompts. Configure credentials and certificate
+trust in the client first. Use the published alias without the leading `||`. Ordinary desktop sharing alone is insufficient.
+
+### Returning to the VM
+
+The running indicator tracks the local client process. Wait for the application window to confirm sign-in.
+Use the host window switcher or **Minimize BoxCraft**. **Back to console** or Esc keeps the client open.
+Return through **App windows** to disconnect. Save work first. Disconnecting or closing the console session
+ends the local client and can leave applications running in the guest. The VM's idle pause is suspended
+while the client runs. Connection details live only in this console. Existing console sharing settings still apply.

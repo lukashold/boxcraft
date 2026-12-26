@@ -20,6 +20,7 @@ pub(super) struct View {
 pub(super) enum Choice {
     Keys(&'static [u32]),
     Host(Command),
+    AppWindows,
     Fit,
     Actual,
     Follow,
@@ -123,6 +124,12 @@ impl View {
             );
         }
         view.push(Entry::new("boxcraft.view.center", "Center display", Choice::Center, self.actual));
+        view.push(Entry::new(
+            "boxcraft.view.apps",
+            "Guest app windows",
+            Choice::AppWindows,
+            live && options.terminal != Some(true),
+        ));
         if options.terminal == Some(true) {
             view.push(Entry::new(
                 "boxcraft.view.copy-terminal",

@@ -145,6 +145,7 @@ engines. See [Status](#status) for host-specific capabilities and the remaining 
     controls partitioning. Choose this for other media, including older systems.
   - **Create machine → Start live ISO** tries the ISO with no disk or network. Powering off
     discards the session.
+- **[Guest app windows](docs/CONSOLE.md#guest-app-windows).** Open individual Linux applications over SSH with Xpra. On Linux hosts you can also open published Windows applications through FreeRDP 3. Both options need guest setup.
 - **A console you can get out of.** Click inside the guest to type. Press Ctrl+Alt to get back
   out. The toolbar stays within reach. Pause and resume, send Ctrl+Alt+Del, save a full-resolution
   PNG or request a shutdown. Reset and power-off ask for confirmation. Open **Keys** to send

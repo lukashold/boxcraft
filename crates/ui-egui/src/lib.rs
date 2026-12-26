@@ -1,5 +1,6 @@
 //! The native Craft manager. Media selections live in this window. The Linux host also saves them beside the library.
 mod activity;
+mod app_windows;
 mod appliance;
 mod commands;
 mod console;
@@ -1402,7 +1403,13 @@ impl Desktop {
                     qemu_disk && self.manager.get(running.id).is_ok_and(|m| m.config.sound && m.config.microphone);
                 running.microphone_shared = Some(shared);
             }
-            running.show(ui, self.manager.path(), view, self.preferences.get().console.scaling);
+            running.show(
+                ui,
+                self.manager.path(),
+                self.manager.get(running.id).map_or(&[], |m| m.forwards.as_slice()),
+                view,
+                self.preferences.get().console.scaling,
+            );
             self.dialogs.show_pending::<eframe::Frame>(None);
             return;
         }

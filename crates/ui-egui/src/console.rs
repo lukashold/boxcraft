@@ -23,6 +23,7 @@ pub(super) struct Running {
     pub microphone_shared: Option<bool>,
     /// What the guest last reported through the console's own channel, which Hyper-V has.
     pub guest: Option<boxcraft_engine::GuestInfo>,
+    apps: app_windows::Windows,
     frame: Option<Frame>,
     status: &'static str,
     pressed: BTreeSet<u32>,
@@ -406,6 +407,7 @@ impl Running {
             exposed: None,
             microphone_shared: None,
             guest: None,
+            apps: Default::default(),
             frame: None,
             status: if visible { "Starting" } else { "External console" },
             pressed: BTreeSet::new(),
@@ -656,6 +658,11 @@ impl Running {
         false
     }
     pub fn update(&mut self, ctx: &Context) {
+        // The guest client receives its own input. Restart the idle timer on disconnect.
+        if self.apps.running() && self.status == "Running" {
+            self.note_user_activity();
+        }
+        self.apps.poll(ctx);
         if self.session.console().is_none() {
             return;
         }
@@ -1144,7 +1151,8 @@ impl Running {
             self.release();
         }
         // Opt-in per-VM idle pause: pauses a running persistent guest cleanly and never powers it off.
-        let busy = self.confirm.is_some()
+        let busy = self.apps.running()
+            || self.confirm.is_some()
             || self.closing
             || self.transfer.is_some()
             || self.typing.is_some()
@@ -1413,6 +1421,13 @@ impl Running {
                 self.sending = Some(done);
             }
             Choice::Host(cmd) => *command = Some(cmd),
+            Choice::AppWindows => {
+                self.release();
+                if self.fullscreen {
+                    self.toggle_fullscreen(ctx);
+                }
+                self.apps.shown = true;
+            }
             Choice::Fit => view.set_size(false),
             Choice::Actual => view.set_size(true),
             Choice::Center => view.center(),
@@ -1507,7 +1522,14 @@ impl Running {
     pub fn start_error(&self) -> Option<&str> {
         (self.frame.is_none() && !self.info.is_empty()).then_some(&self.info)
     }
-    pub fn show(&mut self, ui: &mut Ui, library: &Path, view: &mut View, scaling: boxcraft_engine::ConsoleScaling) {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        library: &Path,
+        rules: &[boxcraft_engine::Forward],
+        view: &mut View,
+        scaling: boxcraft_engine::ConsoleScaling,
+    ) {
         // Prefer the actual viewport state when the window system exposes it, including native toggles.
         if let Some(fullscreen) = ui.input(|i| i.viewport().fullscreen) {
             self.fullscreen = fullscreen;
@@ -1548,6 +1570,7 @@ impl Running {
             qemu_transfer
         };
         if receives
+            && !self.apps.shown
             && ready
             && self.confirm.is_none()
             && !self.closing
@@ -1610,7 +1633,19 @@ impl Running {
         };
         #[cfg(target_os = "macos")]
         {
-            self.options = options;
+            self.options = Options { blocked: options.blocked || self.apps.shown, ..options };
+        }
+        if self.apps.shown {
+            if ready && !options.blocked && !terminal {
+                self.chosen = None;
+                self.menu_open = false;
+                if ui.input(|i| i.focused && i.events.iter().any(IdlePause::is_activity_event)) {
+                    self.note_user_activity();
+                }
+                egui::CentralPanel::default().show(ui, |ui| self.apps.show(ui, &self.name, rules));
+                return;
+            }
+            self.apps.shown = false;
         }
         let mut block_input = self.menu_open;
         let mut command = None;
@@ -1757,6 +1792,10 @@ impl Running {
             egui::Frame::NONE.inner_margin(8).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let width = ui.available_width();
+                    if self.apps.running() && ready && !options.blocked && !terminal && action(ui, "App windows", "monitor", Variant::SECONDARY) {
+                        self.menu_choice(Choice::AppWindows, view, &mut command, library, ui.ctx());
+                        block_input = true;
+                    }
                     if let Some(address) = &self.exposed {
                         Icon::new(IconId::new("warning").into()).show(ui);
                         Text::new(format!("Remote display on {address}")).show(ui);
