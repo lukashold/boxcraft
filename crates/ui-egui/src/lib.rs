@@ -540,7 +540,7 @@ impl Desktop {
         });
         ui.add_space(10.);
         ui.allocate_ui(egui::vec2(ui.available_width(), 32.), |ui| {
-            TextField::search("Search machines", Bind::bound(&mut self.filter))
+            TextField::search(language::tr("Search machines"), Bind::bound(&mut self.filter))
                 .placeholder(crate::language::tr("Search machines"))
                 .sizing(Sizing::Fill)
                 .show(ui);
@@ -554,14 +554,12 @@ impl Desktop {
             .filter(|m| m.config.name.to_lowercase().contains(&query) || m.config.guest.to_lowercase().contains(&query))
             .collect();
         if visible.is_empty() {
-            caption(
-                ui,
-                if self.manager.machines().is_empty() {
-                    "Your machines will appear here."
-                } else {
-                    "No matching machines"
-                },
-            );
+            let message = if self.manager.machines().is_empty() {
+                language::tr("Your machines will appear here.")
+            } else {
+                language::tr("No matching machines")
+            };
+            Text::new(message).shade(Shade::Muted).show(ui);
             return;
         }
         // The status dot takes the theme's status inks, so it follows every theme.
@@ -669,20 +667,20 @@ impl Desktop {
         let (available, detail) = match &self.host.status {
             Status::Available { .. } | Status::NativeReady => (true, None),
             Status::Unavailable { reason } => (false, Some(reason.clone())),
-            Status::Planned => (false, Some("Support for this platform is planned.".to_owned())),
-            Status::Unsupported => (false, Some("This platform is not supported.".to_owned())),
+            Status::Planned => (false, Some(language::tr("Support for this platform is planned.").to_owned())),
+            Status::Unsupported => (false, Some(language::tr("This platform is not supported.").to_owned())),
         };
         ui.horizontal(|ui| {
             let (icon, tone, label) = if available {
-                ("check", Tone::Good, "Virtualization available")
+                ("check", Tone::Good, language::tr("Virtualization available"))
             } else {
-                ("x_circle", Tone::Bad, "Virtualization unavailable")
+                ("x_circle", Tone::Bad, language::tr("Virtualization unavailable"))
             };
             Icon::new(IconId::new(icon).into()).tone(tone).show(ui);
-            Text::new(language::tr(label)).show(ui);
+            Text::new(label).show(ui);
         });
         if let Some(detail) = &detail {
-            caption(ui, detail);
+            Text::new(detail.clone()).shade(Shade::Muted).show(ui);
         }
         if let Some(qemu) = &self.host.qemu {
             ui.horizontal(|ui| {
@@ -693,7 +691,7 @@ impl Desktop {
         // Why guests run in Hyper-V rather than QEMU. Its steps come first: QEMU needs only that feature.
         let fallback = self.host.fallback.clone();
         if let Some(fallback) = &fallback {
-            caption(ui, fallback);
+            Text::new(fallback.clone()).shade(Shade::Muted).show(ui);
         }
         // The reasons come from crates/host/native/hyper-v.ps1 and crates/host/src/windows.rs.
         let setup = [fallback.as_deref(), detail.as_deref()].into_iter().flatten().find_map(|reason| {

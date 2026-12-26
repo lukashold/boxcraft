@@ -713,6 +713,33 @@ mod tests {
     }
 
     #[test]
+    fn welcome_and_search_use_the_saved_language() {
+        let (_folder, app, mut fixture) = desktop("[ui]\nlanguage = \"de\"\n");
+        fixture.window(egui::vec2(1600., 1600.));
+        {
+            let mut app = app.borrow_mut();
+            let desktop = app.0.as_mut().unwrap();
+            desktop.select(None);
+            desktop.host.status = boxcraft_engine::Status::Unavailable { reason: "Host diagnostic".into() };
+            desktop.host.fallback = None;
+        }
+        fixture.settle();
+        for source in [
+            "Search machines",
+            "New machine",
+            "Download an OS",
+            "Open appliance",
+            "Add existing",
+            "Remote host",
+            "Virtualization unavailable",
+        ] {
+            let label = crate::language::expected(boxcraft_engine::InterfaceLanguage::De, source);
+            assert!(fixture.by_label(label).is_some(), "{source} should be visible");
+        }
+        assert!(fixture.by_label("Host diagnostic").is_some());
+    }
+
+    #[test]
     fn saved_language_is_used_at_start_and_can_be_changed() {
         let (folder, app, mut fixture) = desktop("[ui]\nlanguage = \"de\"\n");
         let has_german = crate::language::available(boxcraft_engine::InterfaceLanguage::De);
