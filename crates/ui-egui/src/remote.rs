@@ -1,4 +1,4 @@
-//! Separately administered SSH host; never mix its machines with the local library.
+//! Direct RDP sessions and a separately administered SSH host; never mix its machines with the local library.
 //! Either a BoxCraft provider or, when none answers, a node read through its own `pvesh`.
 use super::{action, caption, heading, problem, section};
 use boxcraft_engine::{Machine, MachineId};
@@ -25,6 +25,8 @@ const SETUP: &str = "https://github.com/storytold/boxcraft/blob/main/docs/REMOTE
 pub(super) struct Page {
     visible: bool,
     focus_alias: bool,
+    rdp: Option<RdpForm>,
+    client: Option<boxcraft_engine::rdp::Session>,
     generation: u64,
     alias: String,
     connected: Option<Connected>,
@@ -102,6 +104,7 @@ impl Page {
 
     fn close(&mut self) {
         self.visible = false;
+        self.rdp = None;
         self.alias.clear();
         self.connected = None;
         self.node = None;
@@ -131,6 +134,17 @@ impl Page {
     }
 
     pub(super) fn poll(&mut self) {
+        // The native client owns its window. Leaving this page forgets the form,
+        // never kills a remote desktop and never replays a connection.
+        if let Some(client) = &mut self.client {
+            let status = client.poll();
+            if !matches!(status, Ok(false)) {
+                self.client = None;
+                if let Some(form) = &mut self.rdp {
+                    form.result = Some(status.map(|_| "RDP client closed."));
+                }
+            }
+        }
         let Some(pending) = &self.pending else { return };
         let result = match pending.reply.try_recv() {
             Ok(result) => result,
@@ -274,6 +288,20 @@ impl Page {
                 }
                 ui.add_space(12.);
                 heading(ui, "Remote host");
+                if let Some(form) = &mut self.rdp {
+                    if action(ui, "Manage machines over SSH", "network", Variant::SECONDARY) {
+                        self.rdp = None;
+                        self.focus_alias = true;
+                        return;
+                    }
+                    form.show(ui, &mut self.client);
+                    return;
+                }
+                if action(ui, "Remote desktop (RDP)", "monitor", Variant::SECONDARY) {
+                    self.rdp = Some(RdpForm { port: "3389".into(), focus: true, ..Default::default() });
+                    return;
+                }
+                ui.add_space(super::gaps(ui).section);
                 caption(ui, "View another computer’s machines over SSH: a BoxCraft library, or a node that answers pvesh. Local machines are unchanged.");
                 ui.add_space(10.);
                 let busy = self.pending.is_some();
@@ -585,6 +613,83 @@ impl Connected {
     }
 }
 
+#[derive(Default)]
+struct RdpForm {
+    host: String,
+    port: String,
+    user: String,
+    alias: String,
+    fullscreen: bool,
+    focus: bool,
+    result: Option<Result<&'static str, String>>,
+}
+
+impl RdpForm {
+    fn target(&self) -> Result<boxcraft_engine::rdp::Target, String> {
+        let port = self.port.trim().parse().map_err(|_| "Enter a port from 1 to 65535.")?;
+        boxcraft_engine::rdp::Target::new(self.host.trim(), port, self.user.trim(), self.alias.trim(), self.fullscreen)
+    }
+
+    fn show(&mut self, ui: &mut Ui, client: &mut Option<boxcraft_engine::rdp::Session>) {
+        section(ui, "Remote desktop (RDP)");
+        if client.is_some() {
+            caption(ui, "The RDP client is running. Complete sign-in there. Close its window to disconnect.");
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+            return;
+        }
+        caption(
+            ui,
+            "Connect directly to the guest or computer running an RDP server. Mac screen sharing alone uses VNC.",
+        );
+        if cfg!(target_os = "linux") {
+            caption(ui, "Requires xfreerdp3 with graphical sign-in or preconfigured credentials.");
+        } else if cfg!(target_os = "macos") {
+            caption(ui, "Requires Homebrew FreeRDP 3 and XQuartz. Start XQuartz before connecting.");
+        }
+        let mut enter = false;
+        for (label, value) in [
+            ("Host name or IP address", &mut self.host),
+            ("RDP port", &mut self.port),
+            ("Account (optional)", &mut self.user),
+            ("Published app alias (optional)", &mut self.alias),
+        ] {
+            caption(ui, label);
+            let mut field = TextField::new(label, Bind::bound(value)).submits();
+            let height = field.measure_in(ui, craft_behavior::Proposal::Ideal).y;
+            let focus = std::mem::take(&mut self.focus);
+            let response = ui
+                .allocate_ui(egui::vec2(ui.available_width(), height), |ui| {
+                    let field = field.sizing(Sizing::Fill);
+                    if focus { field.request_focus(FocusRequest::Take) } else { field }.show(ui)
+                })
+                .inner;
+            enter |= response.submitted;
+        }
+        if self.alias.trim().is_empty() {
+            Checkbox::new(Bind::bound(&mut self.fullscreen)).label("Full screen").show(ui);
+        } else {
+            self.fullscreen = false;
+            caption(ui, "The server must publish this RemoteApp alias. Leave it blank for the whole desktop.");
+        }
+        caption(ui, "Check the destination. Enter passwords only in the RDP client.");
+        if action(ui, "Open RDP client", "monitor", Variant::PRIMARY) || enter {
+            match self.target().and_then(|target| target.launch()) {
+                Ok(session) => {
+                    *client = Some(session);
+                    self.result = None;
+                    ui.ctx().request_repaint();
+                }
+                Err(error) => self.result = Some(Err(error)),
+            }
+        }
+        match &self.result {
+            Some(Ok(message)) => caption(ui, message),
+            Some(Err(error)) => problem(ui, error),
+            None => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -844,5 +949,33 @@ mod tests {
         let ro_texts: Vec<String> = ro_fixture.texts().iter().map(|run| run.text.clone()).collect();
         assert!(ro_texts.iter().any(|t| t.contains("This provider is read-only in the desktop.")), "{ro_texts:?}");
         assert!(ro_fixture.by_label("Start from disk").is_none(), "read-only provider must not offer Start from disk");
+    }
+    #[test]
+    fn rdp_setup_is_independent_of_ssh_and_back_forgets_the_destination() {
+        use std::{cell::RefCell, rc::Rc};
+        let page = Rc::new(RefCell::new(Page::default()));
+        page.borrow_mut().open();
+        page.borrow_mut().alias = "ssh-only".into();
+        let state = page.clone();
+        let mut fixture = craft_ui::testing::Fixture::new(move |ui| state.borrow_mut().show(ui));
+        fixture.window(egui::vec2(900., 720.));
+        fixture.settle();
+        let switch = fixture.by_label("Remote desktop (RDP)").unwrap();
+        fixture.click(&switch);
+        fixture.settle();
+        assert!(page.borrow().rdp.as_ref().unwrap().host.is_empty());
+        let open = fixture.by_label("Open RDP client").unwrap();
+        assert!(open.center().y < 720.);
+        fixture.click(&open);
+        fixture.settle();
+        assert!(matches!(page.borrow().rdp.as_ref().unwrap().result, Some(Err(_))));
+        assert!(page.borrow().client.is_none());
+        assert!(page.borrow().pending.is_none());
+        page.borrow_mut().rdp.as_mut().unwrap().host = "desktop.local".into();
+        let back = fixture.by_label("Back to this computer").unwrap();
+        fixture.click(&back);
+        fixture.settle();
+        assert!(page.borrow().rdp.is_none());
+        assert!(!page.borrow().is_open());
     }
 }

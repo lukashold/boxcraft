@@ -309,3 +309,38 @@ independent requests see the same guest and disk, and that power-off requires
 confirmation. CI always runs the read-only provider checks and explicitly
 reports when no KVM device is exposed. An exposed but unusable KVM device,
 or a failure starting or stopping the guest, fails the check.
+
+## Remote desktop over RDP
+
+Open **Remote host → Remote desktop (RDP)**, enter the destination and choose **Open RDP client**.
+Use the address of the computer or VM running an RDP server. Leave the app field blank for a
+desktop, or enter a RemoteApp alias published by the server, without the leading bars.
+Only a desktop can start in full screen. Sign in through the client. A running client does
+not confirm a successful connection. Close the client window to disconnect.
+
+The same requests from the CLI wait for the local client to exit.
+
+```sh
+boxcraft-cli rdp desktop.example.org --username guest --fullscreen
+boxcraft-cli rdp 127.0.0.1 --port 13389
+boxcraft-cli rdp apps.example.org --app Calculator
+```
+
+- **Windows** uses [Remote Desktop Connection](https://learn.microsoft.com/windows-server/administration/windows-commands/mstsc)
+  from the Windows system directory, including on systems without a local hypervisor.
+  BoxCraft writes a temporary RDP settings file with the address, optional user and display options.
+  The file contains no password. Review the destination in the client before signing in.
+  BoxCraft requests public mode, server authentication and no clipboard or drive redirection.
+- **Linux** needs FreeRDP 3 (`xfreerdp3`) and X11 or XWayland. **macOS** needs the Homebrew
+  X11 build of FreeRDP 3 and a running XQuartz session. Use a trusted certificate and configure
+  the client for sign-in without terminal prompts. The GUI cannot answer a terminal prompt.
+- **A macOS guest on another Mac** needs its own compatible RDP server. Apple's built-in
+  Screen Sharing uses VNC. An RDP connection to the Mac host opens the host's session unless
+  a forwarding rule leads to the guest. Use a reachable guest address or an existing private
+  tunnel. The client must trust the server certificate for the destination name.
+  A desktop-only server does not publish individual app windows.
+
+BoxCraft opens no listening port, changes no network rules and needs no SSH provider for this mode.
+The SSH host field and permission to send power commands are separate. Returning to the local
+library clears the RDP form and leaves the external client running. BoxCraft removes the temporary
+file when it observes the client exit or closes normally. The external client can keep its own history.

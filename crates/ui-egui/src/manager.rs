@@ -1226,7 +1226,13 @@ impl Desktop {
                 Some(Command::AddExisting),
                 "Copy in a VirtualBox or VMware machine, or a VDI, VHD or VMDK disk. The original stays as it is.",
             ),
-            ("Remote host", "network", Variant::SECONDARY, None, "Use BoxCraft on another computer over SSH."),
+            (
+                "Remote host",
+                "network",
+                Variant::SECONDARY,
+                None,
+                "Manage machines over SSH or open a remote desktop over RDP.",
+            ),
         ] {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {

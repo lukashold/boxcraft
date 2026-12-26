@@ -416,6 +416,7 @@ what actually booted or installed; an implemented feature does not imply it was 
 | [Guest compatibility](docs/GUESTS.md) | Which operating systems were booted on which host, and how far each got |
 | [MCP server](docs/MCP.md) | Client configuration, tools and grants |
 | [REST API](docs/REST.md) | Opt-in loopback HTTP API: token, routes, grants and errors |
+| [Remote desktop over RDP](docs/REMOTE.md#remote-desktop-over-rdp) | Open a guest desktop or published app in the local RDP client |
 | [SSH provider](docs/REMOTE.md) | Using another computer's library and guests |
 | [Security](SECURITY.md) | What a guest, a share, a log and a support bundle can expose |
 | [Architecture](docs/ARCHITECTURE.md) | Workspace layers, session ownership, inventory and protocols |

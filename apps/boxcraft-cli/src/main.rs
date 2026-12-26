@@ -770,6 +770,21 @@ enum Command {
         #[arg(long, requires = "restore")]
         name: Option<String>,
     },
+    /// Open an RDP desktop or published application in the local client. Wait for the client to exit.
+    Rdp {
+        /// Guest DNS name or IP address, without credentials or a port.
+        host: String,
+        #[arg(long, default_value_t = 3389)]
+        port: u16,
+        /// Optional account name. Enter the password in the RDP client only.
+        #[arg(long)]
+        username: Option<String>,
+        /// Published RemoteApp alias without the leading bars.
+        #[arg(long, conflicts_with = "fullscreen")]
+        app: Option<String>,
+        #[arg(long)]
+        fullscreen: bool,
+    },
     /// Use an SSH-configured host instead of this computer: a BoxCraft provider, or a node that
     /// answers pvesh (compatible with Proxmox VE; untested against a real node).
     Remote {
@@ -2318,6 +2333,17 @@ fn run(cli: Cli) -> Result<Option<Value>, Box<dyn std::error::Error>> {
             json!({"deleted": id, "path": deleted.path, "bytes_freed": deleted.bytes_freed})
         }
         Command::KeptDisks { .. } => json!({"kept_disks": open()?.kept_disks()?}),
+        Command::Rdp { host, port, username, app, fullscreen } => {
+            let target = boxcraft_engine::rdp::Target::new(
+                &host,
+                port,
+                username.as_deref().unwrap_or_default(),
+                app.as_deref().unwrap_or_default(),
+                fullscreen,
+            )?;
+            target.launch()?.wait()?;
+            json!({"rdp_client": "exited"})
+        }
         Command::Remote { destination, request, ssh_config, allow_power, diagnostics } => {
             if cli.library.is_some() {
                 return Err("For remote access, the library is selected on the server.".into());

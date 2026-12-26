@@ -46,6 +46,7 @@ pub use preferences::{
     PREFERENCES_DIR_ENV, PreferenceStore, Preferences, Updates as UpdatePreferences, default_library, library_choice,
 };
 mod raw;
+pub mod rdp;
 pub use raw::{Refusal, rule_setting};
 mod remote_display;
 pub use boxcraft_model::RemoteDisplay;
