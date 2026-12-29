@@ -116,6 +116,12 @@ impl Windows {
                 ui,
                 "Wait for the guest windows to appear. You can minimize BoxCraft or return to the console and keep working.",
             );
+            if cfg!(windows) && self.service == Service::RemoteApp {
+                caption(
+                    ui,
+                    "If Windows hands the session to another Remote Desktop window, use that window to disconnect.",
+                );
+            }
         }
         caption(ui, "Save your work before disconnecting. Guest applications may keep running.");
         ui.horizontal_wrapped(|ui| {
@@ -136,12 +142,15 @@ impl Windows {
             caption(ui, "App client closed.");
         }
         ui.horizontal_wrapped(|ui| {
-            for (service, label, supported) in [
-                (Service::Xpra, "Use Linux guest", cfg!(any(target_os = "linux", target_os = "macos"))),
-                (Service::RemoteApp, "Use Windows guest", cfg!(any(target_os = "linux", target_os = "macos"))),
-                (Service::MacWindow, "Use macOS guest", cfg!(target_os = "macos")),
+            for (service, label) in [
+                (Service::Xpra, "Use Linux guest"),
+                (Service::RemoteApp, "Use Windows guest"),
+                (Service::MacWindow, "Use macOS guest"),
             ] {
-                if supported && self.service != service && action(ui, label, "monitor", Variant::SECONDARY) {
+                if service.supported_on_host()
+                    && self.service != service
+                    && action(ui, label, "monitor", Variant::SECONDARY)
+                {
                     self.service = service;
                     self.destination(rules);
                     self.app.clear();
@@ -169,7 +178,12 @@ impl Windows {
             }
             Service::RemoteApp => {
                 section(ui, "Windows guest");
-                if cfg!(target_os = "macos") {
+                if cfg!(windows) {
+                    caption(
+                        ui,
+                        "Opens a published application using Windows Remote Desktop Connection. Sign in there and verify the server certificate. Ordinary Windows desktop sharing does not publish apps.",
+                    );
+                } else if cfg!(target_os = "macos") {
                     caption(
                         ui,
                         "Start XQuartz and install Homebrew FreeRDP 3. Enter the published app alias without the leading bars.",
@@ -240,4 +254,35 @@ fn setup_uses_only_the_matching_tcp_forward_and_can_be_cancelled_after_bad_input
     fixture.click(&back);
     fixture.settle();
     assert!(!page.borrow().shown);
+}
+
+/// RemoteApp uses the RDP forward, remains an explicit launch, and Linux remains selectable.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[test]
+fn windows_guest_selection_changes_the_port_without_connecting() {
+    use std::{cell::RefCell, rc::Rc};
+    let page = Rc::new(RefCell::new(Windows { shown: true, ..Default::default() }));
+    let state = page.clone();
+    let mut fixture = craft_ui::testing::Fixture::new(move |ui| {
+        let rules = [
+            Forward { protocol: Transport::Tcp, host_port: 2222, guest_port: 22 },
+            Forward { protocol: Transport::Tcp, host_port: 13389, guest_port: 3389 },
+        ];
+        state.borrow_mut().show(ui, "Test guest", &rules);
+    });
+    fixture.window(egui::vec2(900., 720.));
+    fixture.settle();
+    let windows = fixture.by_label("Use Windows guest").unwrap();
+    fixture.click(&windows);
+    fixture.settle();
+    assert!(page.borrow().service == Service::RemoteApp);
+    assert_eq!(page.borrow().host, "127.0.0.1");
+    assert_eq!(page.borrow().port, "13389");
+    assert!(!page.borrow().running());
+    let linux = fixture.by_label("Use Linux guest").unwrap();
+    fixture.click(&linux);
+    fixture.settle();
+    assert!(page.borrow().service == Service::Xpra);
+    assert_eq!(page.borrow().port, "2222");
+    assert!(!page.borrow().running());
 }

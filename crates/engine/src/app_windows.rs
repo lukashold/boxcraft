@@ -21,6 +21,14 @@ impl Service {
         }
     }
 
+    /// Local availability of the client path, independent of guest configuration.
+    pub const fn supported_on_host(self) -> bool {
+        match self {
+            Self::Xpra | Self::RemoteApp => cfg!(any(target_os = "linux", target_os = "macos", windows)),
+            Self::MacWindow => cfg!(target_os = "macos"),
+        }
+    }
+
     // Finder-launched applications may not inherit the user's Homebrew PATH.
     fn mac_rdp(installed: impl Fn(&str) -> bool) -> Result<&'static str, String> {
         [
@@ -38,7 +46,7 @@ impl Service {
         match self {
             Self::RemoteApp if cfg!(target_os = "linux") => Ok("xfreerdp3"),
             Self::RemoteApp if cfg!(target_os = "macos") => Self::mac_rdp(|path| std::path::Path::new(path).is_file()),
-            Self::RemoteApp => Err("Windows guest apps require a Mac or Linux host with FreeRDP 3.".into()),
+            Self::RemoteApp => Err("Windows guest apps require a supported RemoteApp client.".into()),
             Self::MacWindow if cfg!(target_os = "macos") => Ok("/usr/bin/ssh"),
             Self::MacWindow => Err("Mac guest windows require a Mac host.".into()),
             Self::Xpra if cfg!(windows) => Ok("Xpra.exe"),
@@ -47,7 +55,7 @@ impl Service {
         }
     }
 
-    fn arguments(self, host: &str, port: u16, user: &str, app: &str) -> Result<Vec<String>, String> {
+    fn validate(self, host: &str, port: u16, user: &str, app: &str) -> Result<(), String> {
         // Xpra interprets URL components and a remote start may traverse a guest shell.
         // Accept a single executable name, never a command line or URL options.
         let name = |s: &str| {
@@ -58,8 +66,19 @@ impl Service {
         if host.len() > 253 || !host.split('.').all(|part| name(part) && part.len() <= 63) || port == 0 {
             return Err("Enter a guest IPv4 address or host name and a valid port.".into());
         }
-        if !name(user) {
-            return Err("Enter a guest user name without a password or domain.".into());
+        // The RDP client accepts a domain-qualified account or UPN, but neither a password nor
+        // a second argument. SSH destinations keep the narrower original username grammar.
+        let remote_user = self == Self::RemoteApp
+            && user.len() <= 256
+            && (user.split_once('\\').is_some_and(|(domain, account)| name(domain) && name(account))
+                || user.split_once('@').is_some_and(|(account, domain)| name(account) && domain.split('.').all(name)));
+        if !name(user) && !remote_user {
+            return Err(if self == Self::RemoteApp {
+                "Enter a guest user name, DOMAIN\\user or user@domain, without a password."
+            } else {
+                "Enter a guest user name without a password or domain."
+            }
+            .into());
         }
         if self == Self::MacWindow && (!app.contains('.') || !app.split('.').all(name)) {
             return Err("Enter a bundle ID such as com.apple.TextEdit.".into());
@@ -67,6 +86,11 @@ impl Service {
         if !(name(app) || self == Self::Xpra && app.is_empty()) {
             return Err("Enter one application name without a path, spaces or arguments.".into());
         }
+        Ok(())
+    }
+
+    fn arguments(self, host: &str, port: u16, user: &str, app: &str) -> Result<Vec<String>, String> {
+        self.validate(host, port, user, app)?;
         Ok(match self {
             Self::Xpra => {
                 let mut args = vec![
@@ -117,6 +141,10 @@ impl Service {
     }
 
     pub fn launch(self, host: &str, port: u16, user: &str, app: &str) -> Result<Client, String> {
+        #[cfg(windows)]
+        if self == Self::RemoteApp {
+            return launch_native_remote_app(host, port, user, app);
+        }
         let args = self.arguments(host, port, user, app)?;
         let program = self.program()?;
         // Never resolve a Windows executable against the current directory.
@@ -148,8 +176,96 @@ impl Service {
             }
             feed = Some(state);
         }
-        Ok(Client { child, feed })
+        Ok(Client {
+            child,
+            feed,
+            #[cfg(windows)]
+            _rdp_profile: None,
+        })
     }
+}
+
+/// A one-application RemoteApp profile, with no passwords, command arguments or redirection of
+/// host data/devices. The input grammar is the same as the FreeRDP path, not free-form RDP text.
+/// UTF-16LE with a BOM is the native Remote Desktop Connection file encoding.
+#[cfg(any(windows, test))]
+fn native_remote_app_profile(host: &str, port: u16, user: &str, app: &str) -> Result<Vec<u8>, String> {
+    Service::RemoteApp.validate(host, port, user, app)?;
+    let settings = [
+        format!("full address:s:{host}:{port}"),
+        format!("server port:i:{port}"),
+        format!("username:s:{user}"),
+        "remoteapplicationmode:i:1".into(),
+        format!("remoteapplicationprogram:s:||{app}"),
+        format!("remoteapplicationname:s:{app}"),
+        "remoteapplicationcmdline:s:".into(),
+        "alternate shell:s:rdpinit.exe".into(),
+        "authentication level:i:1".into(),
+        "enablecredsspsupport:i:1".into(),
+        "prompt for credentials:i:1".into(),
+        "promptcredentialonce:i:0".into(),
+        "disableconnectionsharing:i:1".into(),
+        "redirectclipboard:i:0".into(),
+        "redirectprinters:i:0".into(),
+        "redirectcomports:i:0".into(),
+        "redirectsmartcards:i:0".into(),
+        "redirectwebauthn:i:0".into(),
+        "redirectposdevices:i:0".into(),
+        "redirectlocation:i:0".into(),
+        "redirectdrives:i:0".into(),
+        "drivestoredirect:s:".into(),
+        "devicestoredirect:s:".into(),
+        "usbdevicestoredirect:s:".into(),
+        "camerastoredirect:s:".into(),
+        "audiocapturemode:i:0".into(),
+        "audiomode:i:2".into(),
+    ];
+    let profile = settings.join("\r\n") + "\r\n";
+    Ok(std::iter::once(0xfeff).chain(profile.encode_utf16()).flat_map(u16::to_le_bytes).collect())
+}
+
+/// Start the native Windows client without a shell or a file association. A temporary file carries
+/// only the validated non-secret connection settings and is cleaned up with this local client.
+#[cfg(windows)]
+fn launch_native_remote_app(host: &str, port: u16, user: &str, app: &str) -> Result<Client, String> {
+    use std::{
+        io::Write,
+        path::{Component, PathBuf, Prefix},
+    };
+    let bytes = native_remote_app_profile(host, port, user, app)?;
+    // The workspace forbids unsafe code; use the same OS-provided SystemRoot as native host
+    // discovery, and never search PATH or the working directory for a system executable.
+    let root = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windows SystemRoot is unavailable.")?);
+    if !root.is_absolute()
+        || !matches!(root.components().next(), Some(Component::Prefix(prefix))
+            if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+    {
+        return Err("Windows SystemRoot is not an absolute local drive path.".into());
+    }
+    let system = root.join("System32");
+    let program = system.join("mstsc.exe");
+    if !program.is_file() {
+        return Err("Windows Remote Desktop Connection is not installed.".into());
+    }
+    let mut profile = tempfile::Builder::new()
+        .prefix("boxcraft-app-")
+        .suffix(".rdp")
+        .tempfile()
+        .map_err(|e| format!("Could not create the RemoteApp connection file. {e}"))?;
+    profile.write_all(&bytes).map_err(|e| format!("Could not write the RemoteApp connection file. {e}"))?;
+    profile.flush().map_err(|e| format!("Could not finish the RemoteApp connection file. {e}"))?;
+    // Close the writing handle before starting mstsc, but retain ownership of the path.
+    let profile = profile.into_temp_path();
+    let child = Command::new(program)
+        .arg(profile.as_os_str())
+        .args(["/prompt", "/public"])
+        .current_dir(system)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Could not start Windows Remote Desktop Connection. {e}"))?;
+    Ok(Client { child, feed: None, _rdp_profile: Some(profile) })
 }
 
 /// Top-left guest screen coordinates in points, independent of Retina scale.
@@ -202,6 +318,8 @@ fn read_bounds(output: impl Read, state: &Feed) {
 pub struct Client {
     child: Child,
     feed: Option<Arc<Feed>>,
+    #[cfg(windows)]
+    _rdp_profile: Option<tempfile::TempPath>,
 }
 
 impl Client {
@@ -292,6 +410,37 @@ mod tests {
     }
 
     #[test]
+    fn native_profile_is_one_published_app_with_no_host_redirection_or_credentials() {
+        let bytes = native_remote_app_profile("vm.local", 13389, "EXAMPLE\\guest", "Calc").unwrap();
+        let words = bytes.chunks_exact(2).map(|p| u16::from_le_bytes([p[0], p[1]])).collect::<Vec<_>>();
+        assert_eq!(words[0], 0xfeff);
+        let profile = String::from_utf16(&words[1..]).unwrap();
+        let values = profile.lines().collect::<Vec<_>>();
+        assert!(values.contains(&"full address:s:vm.local:13389"));
+        assert!(values.contains(&"server port:i:13389"));
+        assert!(values.contains(&"remoteapplicationmode:i:1"));
+        assert!(values.contains(&"remoteapplicationprogram:s:||Calc"));
+        assert!(values.contains(&"username:s:EXAMPLE\\guest"));
+        assert!(values.contains(&"authentication level:i:1"));
+        for setting in [
+            "redirectclipboard:i:0",
+            "redirectprinters:i:0",
+            "redirectsmartcards:i:0",
+            "drivestoredirect:s:",
+            "devicestoredirect:s:",
+            "audiocapturemode:i:0",
+        ] {
+            assert!(values.contains(&setting), "{setting}");
+        }
+        assert!(!values.iter().any(|line| line.starts_with("password")));
+        for bad in ["guest\r\nredirectclipboard:i:1", "guest:password", "guest@a@b", "guest\\\\account"] {
+            assert!(native_remote_app_profile("vm.local", 3389, bad, "Calc").is_err());
+        }
+        assert!(native_remote_app_profile("vm.local", 3389, "guest@example.com", "Calc").is_ok());
+        assert!(native_remote_app_profile("vm.local", 3389, "guest", "Calc\nremoteapplicationmode:i:0").is_err());
+    }
+
+    #[test]
     fn published_alias_only_and_no_url_or_shell_overrides() {
         let rdp = Service::RemoteApp.arguments("vm", 3389, "guest", "Calc").unwrap();
         assert!(rdp.iter().any(|a| a == "/app:program:||Calc"));
@@ -299,7 +448,11 @@ mod tests {
         for service in [Service::Xpra, Service::RemoteApp, Service::MacWindow] {
             for bad in ["-option", "a,b", "a b", "a;id", "a?x", "a@b", "a:b", "a/b", "$(id)"] {
                 assert!(service.arguments(bad, 22, "guest", "com.example.App").is_err());
-                assert!(service.arguments("vm", 22, bad, "com.example.App").is_err());
+                if service == Service::RemoteApp && bad == "a@b" {
+                    assert!(service.arguments("vm", 22, bad, "com.example.App").is_ok());
+                } else {
+                    assert!(service.arguments("vm", 22, bad, "com.example.App").is_err());
+                }
                 assert!(service.arguments("vm", 22, "guest", bad).is_err());
             }
         }

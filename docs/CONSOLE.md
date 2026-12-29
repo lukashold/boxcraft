@@ -189,16 +189,27 @@ address and port actually lead to this guest. BoxCraft never creates a forward o
    Use one executable name without arguments. To reconnect, clear the application field and
    select **Attach to session**. This assumes a single available Xpra session for that user.
 
-### Published Windows applications on Mac and Linux hosts
+### Published Windows applications on Windows, Mac and Linux hosts
 
-Choose **Use Windows guest**. Install [FreeRDP 3](https://manpages.debian.org/unstable/freerdp3-x11/xfreerdp3.1.en.html)
+Choose **Use Windows guest**. On a Windows host, BoxCraft prepares a temporary RemoteApp connection
+file and starts the system [Remote Desktop Connection client](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/mstsc).
+The native client asks for sign-in. Trust the server certificate through the operating system before connecting.
+BoxCraft does not store passwords and requests no clipboard, drive, printer, smart-card, audio or other device
+redirection. The connection file is removed when the client ends. If the Windows client hands the session
+to a different process, the local client indicator may close while the guest app stays open; disconnect using
+the Remote Desktop window in that case.
+
+On Linux, install [FreeRDP 3](https://manpages.debian.org/unstable/freerdp3-x11/xfreerdp3.1.en.html)
 with the `xfreerdp3` client on Linux. On a Mac, install [XQuartz](https://www.xquartz.org/) and
 [FreeRDP](https://formulae.brew.sh/formula/freerdp) with X11 support. Log out and back in if required by
 XQuartz, start it and verify that the X11 display works. BoxCraft checks for `xfreerdp` and `xfreerdp3`
 in the Homebrew bin directories under `/opt/homebrew` and `/usr/local`.
-The Windows server must publish the application
-through RemoteApp and support sign-in without terminal prompts. Configure credentials and certificate
-trust in the client first. Use the published alias without the leading `||`. Ordinary desktop sharing alone is insufficient.
+The Windows server must publish the application through RemoteApp. For FreeRDP, configure sign-in
+without terminal prompts and certificate trust in the client first. Use the published alias without
+the leading `||` and an account name (including `DOMAIN\user` or `user@domain`).
+Ordinary Windows desktop sharing alone is insufficient: this is not a general Windows 10/11 guest
+window agent. The Windows-host client path requires an end-to-end test against a published application
+on the target platform. See Microsoft's [RemoteApp deployment documentation](https://learn.microsoft.com/en-us/powershell/module/remotedesktop/get-rdremoteapp).
 
 ### A macOS guest on a Mac
 
@@ -236,6 +247,29 @@ The helper launches or activates the bundle with NSWorkspace and reports display
 window size in points via SSH. It sends no screenshots or titles. BoxCraft stops using a rectangle
 after one second without an update. Treat this as a display convenience, never a privacy boundary.
 The Mac paths require testing on the target hardware.
+
+### Acceptance criteria for a fully integrated guest-window mode
+
+A Windows 10/11 desktop guest that does not publish RemoteApp applications needs its own
+interactive-session helper. A future version must explicitly pair that helper with this
+VM over an authenticated, VM-scoped connection; it must not enable networking or expose
+a guest desktop service automatically. Start with one window, then qualify:
+
+- Launch and enumerate independent guest app windows and dialogs, with stable window IDs,
+  titles and icons and no guest desktop behind them.
+- Display and target input by window ID rather than by a guessed foreground rectangle.
+  Moving, resizing, minimizing, maximizing, focus, z-order and closing need bidirectional
+  handling, including multiple windows and HiDPI/multiple monitors.
+- Surface each window in the host window switcher; provide a keyboard-accessible return
+  to the full VM console. A lost helper or changed guest session must release input,
+  hide stale pixels and stop sending commands.
+- Keep clipboard, files, camera, microphone, printers and other host resources opt-in
+  independently of app-window display.
+
+Qualification means exercising these behaviors on Windows and macOS hosts with a normal
+Windows desktop guest, including suspend/reconnect and a closed guest application. Neither
+a successful client launch nor the current experimental framebuffer cropping constitutes
+that qualification.
 
 ### Returning to the VM
 
