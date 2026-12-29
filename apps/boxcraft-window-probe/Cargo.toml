@@ -1,0 +1,36 @@
+[package]
+name = "boxcraft-window-probe"
+description = "Opt-in, view-only guest window experiment; not the production VM console"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+guest-capture = ["dep:windows-capture", "dep:uuid"]
+viewer = ["dep:eframe", "dep:egui"]
+
+[dependencies]
+eframe = { workspace = true, optional = true }
+egui = { workspace = true, optional = true }
+zeroize = "1.9"
+subtle = "2.6"
+
+[target.'cfg(windows)'.dependencies]
+windows-capture = { version = "=2.0.1", optional = true }
+uuid = { workspace = true, optional = true }
+
+[[bin]]
+name = "boxcraft-window-guest"
+path = "src/bin/guest.rs"
+required-features = ["guest-capture"]
+
+[[bin]]
+name = "boxcraft-window-viewer"
+path = "src/bin/viewer.rs"
+required-features = ["viewer"]

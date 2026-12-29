@@ -129,3 +129,17 @@ The following additional private preview marks use publisher assets as well:
 ## Serial concurrency test
 
 The BoxCraft host test target uses [Loom](https://github.com/tokio-rs/loom) (0.7.3, MIT) to model serial terminal output ordering. It is not linked into the application.
+
+## Optional Windows guest window diagnostic
+
+The separately built `boxcraft-window-guest` capture probe links unmodified
+[windows-capture 2.0.1](https://crates.io/crates/windows-capture/2.0.1),
+Copyright (c) 2023 NiiightmareXD, MIT (the original
+[licence](apps/boxcraft-window-probe/LICENSE-windows-capture) is retained).
+It uses Windows Graphics Capture through the crate's safe interface. Its new
+transitive dependencies [rayon](https://crates.io/crates/rayon) and
+[rayon-core](https://crates.io/crates/rayon-core),
+[crossbeam-deque](https://crates.io/crates/crossbeam-deque) and
+[crossbeam-epoch](https://crates.io/crates/crossbeam-epoch) are MIT OR Apache-2.0.
+The pinned versions and checksums are in Cargo.lock. This experiment is not
+included in the normal desktop build or release packages.

@@ -211,6 +211,73 @@ Ordinary Windows desktop sharing alone is insufficient: this is not a general Wi
 window agent. The Windows-host client path requires an end-to-end test against a published application
 on the target platform. See Microsoft's [RemoteApp deployment documentation](https://learn.microsoft.com/en-us/powershell/module/remotedesktop/get-rdremoteapp).
 
+### Experimental view-only Windows desktop window probe
+
+This is a separate, developer-built diagnostic pair, **not** an option in the
+VM console or a supported app-window mode yet. It does not use a RemoteApp
+server, start services, inject input or enable networking. Only a selected
+Notepad or Paint window can be streamed; the capture uses Windows Graphics
+Capture with the system capture indicator, not a crop of the guest desktop.
+Run the helper as the signed-in, standard guest user. Windows 11 GPU/capture
+support and this exact path on real Windows and Mac hosts still need testing.
+The pinned capture library requires a Direct3D 11 hardware-type device at
+feature level 11.0 or above; the helper checks it before pairing. A virtual
+display with only a basic driver can refuse the probe. No software fallback,
+device or Setup changes are attempted. Border and secondary-window capture
+controls must also be supported by this guest's Windows build.
+
+Build the guest executable **in** the Windows guest (or build it for its
+architecture with the Windows toolchain and transfer the executable through an
+explicitly approved method). Build the viewer on the host:
+
+```sh
+cargo build --locked -p boxcraft-window-probe --features guest-capture --bin boxcraft-window-guest
+cargo build --locked -p boxcraft-window-probe --features viewer --bin boxcraft-window-viewer
+```
+
+1. In the interactive Windows guest, open a harmless test document in Notepad
+   or Paint. From a terminal in that same desktop, run
+   `target/debug/boxcraft-window-guest.exe 42315`. Select one listed test
+   window; cancel with `q`. No listener opens if selection is cancelled.
+2. Use an **existing, verified SSH connection to that same VM**. Confirm its
+   host key independently and use the guest's appropriately restricted SSH
+   account. This probe has no transport provisioning. For example, if the
+   guest SSH port is already forwarded to host port 2222, run on the host:
+
+   ```sh
+   ssh -N -T -a -x -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes -L 127.0.0.1:42316:127.0.0.1:42315 -p 2222 guest@127.0.0.1
+   ```
+
+   On another network backend use its explicitly configured SSH destination.
+   Do not expose either probe port beyond loopback. The stream is plaintext
+   inside the authenticated SSH tunnel; a direct LAN forward is not supported.
+3. On the host, run `target/debug/boxcraft-window-viewer 42316` (add `.exe` on
+   Windows). Paste the one-time pairing code from the guest terminal at the
+   prompt; do not put it in a shell command or save it. A missing, wrong or
+   expired code sends no frames. Pairing has one attempt within two minutes;
+   start a fresh helper after an error.
+4. The viewer opens an independent, view-only host window. Verify it shows
+   only the selected app while a second guest app overlaps it; resizing the
+   selected guest window should resize the received image. Host resizing only
+   scales that image. No clicks or keys reach the guest. Close the selected
+   guest window, the viewer or the SSH tunnel and verify that the preview
+   clears/disconnects (the native window title reports the state) and the unrelated
+   guest app stays open. Use the VM console to interact. Stop the SSH command when finished.
+
+The transport has a bounded single-frame queue, bounded dimensions (up to
+4096 per side, at most 32 MiB RGBA per frame), a whole-message deadline and a
+ten-minute diagnostic session limit. It blanks after three seconds without a
+fresh frame, even when a static app stops producing frames. No separate window-title metadata,
+full-desktop frames, clipboard, audio or input events are sent. There is no
+automatic retry, guest process launch, VM association, multiple-window support
+or dock/taskbar integration. The manually verified SSH key and ephemeral
+pairing code identify the chosen trial session; automatic VM-bound
+authentication and backend-specific transport remain production work.
+
+The stream framing, pairing refusal, malformed/oversize frame handling and
+disconnect behavior have synthetic tests. A native Windows 11 capture and
+actual macOS/Windows viewer run are **not** established by those tests.
+
 ### A macOS guest on a Mac
 
 This experimental view follows one frontmost application window on the guest's main display.

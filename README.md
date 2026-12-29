@@ -145,7 +145,7 @@ engines. See [Status](#status) for host-specific capabilities and the remaining 
     controls partitioning. Choose this for other media, including older systems.
   - **Create machine → Start live ISO** tries the ISO with no disk or network. Powering off
     discards the session.
-- **[Guest app windows](docs/CONSOLE.md#guest-app-windows).** Open individual Linux applications over SSH with Xpra. Windows hosts use native Remote Desktop Connection for published Windows applications; Mac and Linux hosts use FreeRDP 3. The native Windows path still needs a hardware test. On a Mac, follow the front window of a macOS guest app in a separate window. Each option needs guest setup.
+- **[Guest app windows](docs/CONSOLE.md#guest-app-windows).** Open individual Linux applications over SSH with Xpra. Windows hosts use native Remote Desktop Connection for published Windows applications; Mac and Linux hosts use FreeRDP 3. The native Windows path still needs a hardware test. On a Mac, follow the front window of a macOS guest app in a separate window. Each option needs guest setup. A separate [Windows desktop window probe](docs/CONSOLE.md#experimental-view-only-windows-desktop-window-probe) experiments with one ordinary selected window without RemoteApp, view-only; native runtime validation remains.
 - **A console you can get out of.** Click inside the guest to type. Press Ctrl+Alt to get back
   out. The toolbar stays within reach. Pause and resume, send Ctrl+Alt+Del, save a full-resolution
   PNG or request a shutdown. Reset and power-off ask for confirmation. Open **Keys** to send

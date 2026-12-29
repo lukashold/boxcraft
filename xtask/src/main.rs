@@ -67,6 +67,7 @@ fn check_layers(root: &Path) -> Result {
             ("boxcraft-server", Class::Layer(4)),
             ("boxcraft-ui-egui", Class::Layer(4)),
             ("boxcraft", Class::Layer(5)),
+            ("boxcraft-window-probe", Class::Layer(5)),
             ("boxcraft-web", Class::Layer(5)),
             ("xtask", Class::BuildTool),
         ])

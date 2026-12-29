@@ -26,3 +26,8 @@ software, or boxcraft-cli licenses, shows the same information and says when no 
 QEMU is a trademark of Fabrice Bellard. BoxCraft is not affiliated with the QEMU project.
 
 The BoxCraft host tests use Loom under MIT; see ATTRIBUTION.md.
+
+The optional boxcraft-window-guest diagnostic links windows-capture 2.0.1,
+Copyright (c) 2023 NiiightmareXD, MIT.
+See apps/boxcraft-window-probe/LICENSE-windows-capture and ATTRIBUTION.md for
+its associated dependencies; the normal BoxCraft executable does not link it.
